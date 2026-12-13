@@ -1,0 +1,84 @@
+﻿name: Build and Release Multi-OS
+
+on:
+  push:
+    branches:
+      - main
+      - master
+
+permissions:
+  contents: write
+
+jobs:
+  check-commit:
+    runs-on: ubuntu-latest
+    outputs:
+      should_release: ${{ steps.check.outputs.match }}
+      version: ${{ steps.check.outputs.version }}
+    steps:
+      - id: check
+        run: |
+          MSG="${{ github.event.head_commit.message }}"
+          if [[ "$MSG" =~ [Vv][Ee][Rr][Ss][Ii][Oo][Nn][[:space:]]+([0-9]+\.[0-9]+\.[0-9]+) ]]; then
+            echo "match=true" >> $GITHUB_OUTPUT
+            echo "version=${BASH_REMATCH[1]}" >> $GITHUB_OUTPUT
+          else
+            echo "match=false" >> $GITHUB_OUTPUT
+          fi
+
+  build-and-release:
+    needs: check-commit
+    if: needs.check-commit.outputs.should_release == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            release_file: dist/mi-compara-videos-windows.exe
+          - os: ubuntu-latest
+            release_file: dist/mi-compara-videos-linux
+          - os: macos-latest
+            release_file: dist/mi-compara-videos-macos.zip
+
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install Linux Tk dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y python3-tk
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: Build executable with PyInstaller
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name mi-compara-videos mi-compara-videos.py
+
+      - name: Prepare Windows binary
+        if: runner.os == 'Windows'
+        run: Move-Item -Path dist/mi-compara-videos.exe -Destination dist/mi-compara-videos-windows.exe
+
+      - name: Prepare Linux binary
+        if: runner.os == 'Linux'
+        run: mv dist/mi-compara-videos dist/mi-compara-videos-linux
+
+      - name: Prepare macOS bundle
+        if: runner.os == 'macOS'
+        run: |
+          cd dist
+          zip -r mi-compara-videos-macos.zip mi-compara-videos.app
+
+      - name: Publish directly to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ needs.check-commit.outputs.version }}
+          name: Release v${{ needs.check-commit.outputs.version }}
+          files: ${{ matrix.release_file }}
