@@ -11,6 +11,7 @@ ENV/
 
 # Archivos JSON (ignorados por defecto)
 *.json
+*.conf
 
 # Archivos multimedia de prueba (evita subir vídeos pesados por error)
 *.mp4
