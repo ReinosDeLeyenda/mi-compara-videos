@@ -3,11 +3,16 @@ import json
 
 CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.conf")
 
-def save_app_config(columns, num_points=4):
+def save_app_config(columns, num_points=4, episode_urls=None):
     try:
+        existing_urls = load_episode_urls() if episode_urls is None else episode_urls
         paths = [c.path_var.get().strip() for c in columns]
         with open(CONFIG_FILE, "w", encoding="utf-8") as f:
-            json.dump({"directories": paths, "num_points": int(num_points)}, f, indent=4, ensure_ascii=False)
+            json.dump({
+                "directories": paths,
+                "num_points": int(num_points),
+                "episode_urls": existing_urls
+            }, f, indent=4, ensure_ascii=False)
     except Exception:
         pass
 
@@ -16,10 +21,18 @@ def load_app_config():
         try:
             with open(CONFIG_FILE, "r", encoding="utf-8") as f:
                 data = json.load(f)
-                return data.get("directories", []), max(4, min(400, int(data.get("num_points", 4))))
+                return (
+                    data.get("directories", []),
+                    max(4, min(400, int(data.get("num_points", 4)))),
+                    data.get("episode_urls", [])
+                )
         except Exception:
             pass
-    return [], 4
+    return [], 4, []
+
+def load_episode_urls():
+    _, _, urls = load_app_config()
+    return urls
 
 def build_quality_summary_text(columns, processed_rows):
     num_cols = len(columns)
@@ -47,4 +60,3 @@ def build_quality_summary_text(columns, processed_rows):
         parts.append(f"{crown}Dir {idx + 1} ({folder}): {w_count}/{compared} ({pct}%)")
 
     return "    |    ".join(parts)
-

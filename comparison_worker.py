@@ -2,48 +2,50 @@
 import threading
 import cv2
 from media_analyzer import (
-    VIDEO_EXTENSIONS, extract_match_key, get_media_metadata,
-    extract_raw_thumbnails, compute_hist, frame_to_pil
+    get_media_metadata, extract_raw_thumbnails, compute_hist, frame_to_pil
 )
+from visual_matcher import build_matched_groups
 
-def run_comparison_job(app, paths, job_id, num_points=4):
+def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", episode_urls=None):
     def worker():
-        file_map, total_files = {}, 0
-        for col_idx, folder in enumerate(paths):
-            if not os.path.isdir(folder):
-                continue
-            for fname in sorted(os.listdir(folder)):
-                if os.path.splitext(fname)[1].lower() in VIDEO_EXTENSIONS:
-                    key = extract_match_key(fname)
-                    lst = file_map.setdefault(key, {}).setdefault(col_idx, [])
-                    if not lst:
-                        total_files += 1
-                    lst.append(os.path.join(folder, fname))
+        def prog_cb(pct, msg):
+            if job_id == app._current_job_id:
+                app.root.after(0, lambda p=pct, m=msg: app._show_progress(p, m))
 
-        keys = sorted(file_map.keys())
-        if not keys:
+        matched_rows = build_matched_groups(paths, mode=match_mode, progress_cb=prog_cb, episode_urls=episode_urls)
+        if not matched_rows:
             app.root.after(0, lambda: app._on_finished(0, job_id))
             return
 
+        total_files = sum(
+            1 for _, cols in matched_rows for fpaths in cols.values() if fpaths
+        )
+        base_offset = 45.0 if match_mode == "visual" else 0.0
+        scale_span = 100.0 - base_offset
         done = 0
-        for key in keys:
+
+        for row_label, cols_dict in matched_rows:
             if job_id != app._current_job_id:
                 return
-            row_data = {"match_key": key, "cols": {}}
+            row_data = {"match_key": row_label, "cols": {}}
             for col_idx in range(len(paths)):
                 if job_id != app._current_job_id:
                     return
-                fpaths = file_map[key].get(col_idx, [])
+                fpaths = cols_dict.get(col_idx, [])
                 if fpaths:
                     fpath = fpaths[0]
                     fname = os.path.basename(fpath)
                     done += 1
-                    pct = (done / max(1, total_files)) * 100.0
+                    pct = base_offset + (done / max(1, total_files)) * scale_span
                     app.root.after(0, lambda p=pct, m=f"Analizando [{done}/{total_files}]: {fname}": (
                         app._show_progress(p, m) if job_id == app._current_job_id else None
                     ))
                     meta = get_media_metadata(fpath)
-                    thumbs, q_sum = extract_raw_thumbnails(fpath, num_points=num_points)
+                    try:
+                        br_val = int(str(meta.get("bitrate", "0")).split()[0])
+                    except Exception:
+                        br_val = 0
+                    thumbs, q_sum = extract_raw_thumbnails(fpath, num_points=num_points, bitrate_kbps=br_val)
                     row_data["cols"][col_idx] = {
                         "filepath": fpath, "filename": fname,
                         "extra_count": len(fpaths) - 1, "meta": meta,
@@ -54,13 +56,15 @@ def run_comparison_job(app, paths, job_id, num_points=4):
 
             valid = [c for c in row_data["cols"].values() if c and c["quality"]["score"] > 0]
             if len(valid) > 1:
+                for c in valid:
+                    c["quality"]["is_best"] = False
                 max(valid, key=lambda x: x["quality"]["score"])["quality"]["is_best"] = True
 
             if job_id == app._current_job_id:
                 app.root.after(0, lambda rd=row_data: app._append_row_ui(paths, rd, job_id))
 
         if job_id == app._current_job_id:
-            app.root.after(0, lambda: app._on_finished(len(keys), job_id))
+            app.root.after(0, lambda: app._on_finished(len(matched_rows), job_id))
 
     threading.Thread(target=worker, daemon=True).start()
 
@@ -133,5 +137,4 @@ def run_nearby_scan(app, row_idx, ref_col_idx, thumb_idx):
         ))
 
     threading.Thread(target=worker, daemon=True).start()
-
 

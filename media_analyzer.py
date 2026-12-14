@@ -24,26 +24,47 @@ def format_timestamp(seconds):
     mins, secs = divmod(max(0.0, seconds), 60)
     return f"{int(mins):02d}:{secs:05.2f}"
 
+def crop_black_bars(gray):
+    """Recorta bandas negras (letterbox/pillarbox) para medir solo la imagen activa."""
+    mask = gray > 16
+    coords = np.argwhere(mask)
+    if coords.size == 0:
+        return gray
+    y0, x0 = coords.min(axis=0)
+    y1, x1 = coords.max(axis=0) + 1
+    # Asegurar que el recorte tenga un tamaño razonable
+    if (y1 - y0) > gray.shape[0] * 0.4 and (x1 - x0) > gray.shape[1] * 0.4:
+        return gray[y0:y1, x0:x1]
+    return gray
+
 def analyze_frame_quality(frame_bgr):
-    gray = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
-    h, w = gray.shape
-    if w > 960:
-        scale = 960.0 / w
-        gray = cv2.resize(gray, (960, int(h * scale)), interpolation=cv2.INTER_AREA)
+    gray_orig = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    gray_active = crop_black_bars(gray_orig)
+    h, w = gray_active.shape
+    pixels = float(w * h)
 
-    gray_f = gray.astype(np.float32)
+    # Normalizar ambas fuentes a una altura estándar de 720p (escalando hacia arriba las de baja res)
+    # Así un 360p muestra su desenfoque real al ampliarse frente a un 1080p nativo
+    target_h = 720
+    scale = target_h / float(max(1, h))
+    target_w = max(1, int(w * scale))
+    interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
+    gray_norm = cv2.resize(gray_active, (target_w, target_h), interpolation=interp)
 
-    # 1. Nitidez (Varianza del Laplaciano)
+    gray_f = gray_norm.astype(np.float32)
+
+    # 1. Nitidez en espacio normalizado (Varianza del Laplaciano)
     lap = cv2.Laplacian(gray_f, cv2.CV_32F)
     sharpness = float(np.var(lap))
 
-    # 2. Ruido / Grano (Immerkaer)
+    # 2. Ruido / Grano sobre resolución nativa (Immerkaer)
+    native_f = gray_active.astype(np.float32)
     kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
-    sigma = cv2.filter2D(gray_f, -1, kernel)
+    sigma = cv2.filter2D(native_f, -1, kernel)
     noise = float(np.mean(np.abs(sigma)) * np.sqrt(0.5 * np.pi) / 6.0)
 
-    # 3. Bloques de compresión 8x8
-    diff_x = np.abs(gray_f[:, 1:] - gray_f[:, :-1])
+    # 3. Bloques de compresión 8x8 sobre resolución nativa
+    diff_x = np.abs(native_f[:, 1:] - native_f[:, :-1])
     if diff_x.shape[1] >= 16:
         b_edges = np.mean(diff_x[:, 7::8])
         non_edges = np.mean(diff_x)
@@ -51,15 +72,16 @@ def analyze_frame_quality(frame_bgr):
     else:
         blockiness = 1.0
 
-    return sharpness, noise, blockiness
+    return sharpness, noise, blockiness, pixels
 
-def summarize_quality(metrics_list):
+def summarize_quality(metrics_list, bitrate_kbps=0):
     if not metrics_list:
         return {"score": 0, "text": "Sin datos visuales", "is_best": False}
 
     avg_sharp = sum(m[0] for m in metrics_list) / len(metrics_list)
     avg_noise = sum(m[1] for m in metrics_list) / len(metrics_list)
     avg_block = sum(m[2] for m in metrics_list) / len(metrics_list)
+    pixels = metrics_list[0][3]
 
     if avg_block > 1.18:
         block_lbl = "Alto (macroblocking)"
@@ -69,18 +91,28 @@ def summarize_quality(metrics_list):
         verdict = "👌 Calidad aceptable"
     else:
         block_lbl = "Bajo"
-        if avg_sharp < 90 and avg_noise < 2.5:
+        if avg_sharp < 70 and avg_noise < 2.5:
             verdict = "💧 Imagen suavizada / posible reescalado"
         elif avg_noise > 9.5:
             verdict = "🎞️ Grano intenso o ruido elevado"
-        elif avg_sharp >= 220:
+        elif avg_sharp >= 160:
             verdict = "✨ Alta nitidez y buen detalle"
         else:
             verdict = "👌 Calidad equilibrada"
 
-    net_sharp = max(1.0, avg_sharp - (avg_noise * 12.0))
-    penalty = max(1.0, (avg_block - 1.0) * 10.0)
-    score = net_sharp / penalty
+    # Puntuación realista:
+    # 1. Descontar ruido y artefactos de bloque de la nitidez aparente
+    clean_sharp = max(10.0, avg_sharp - (avg_noise * 18.0))
+    block_penalty = max(1.0, 1.0 + max(0.0, avg_block - 1.04) * 18.0)
+
+    # 2. Factor de resolución real (en megapíxeles, ej: 1080p = 2.07 MP, 360p = 0.18 MP)
+    megapixels = max(0.1, pixels / 1_000_000.0)
+    res_factor = megapixels ** 0.85
+
+    # 3. Factor de bitrate (evita premiar archivos excesivamente comprimidos)
+    br_factor = (max(200.0, float(bitrate_kbps)) / 1000.0) ** 0.45 if bitrate_kbps > 0 else 1.0
+
+    score = (clean_sharp / block_penalty) * res_factor * br_factor
 
     text = f"🔬 Nitidez: {avg_sharp:.0f} | Grano/Ruido: {avg_noise:.1f} | Bloques: {block_lbl}  →  {verdict}"
     return {"score": score, "text": text, "is_best": False}
@@ -151,17 +183,17 @@ def get_sample_points(num_points):
     lbls = ["Inicio" if i == 0 else f"{int(round(p * 100))}%" for i, p in enumerate(pcts)]
     return pcts, lbls
 
-def extract_raw_thumbnails(filepath, num_points=4):
+def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
     thumbnails, q_metrics = [], []
     cap = cv2.VideoCapture(filepath)
     if not cap.isOpened():
-        return thumbnails, summarize_quality(q_metrics)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
 
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     if total_frames <= 0:
         cap.release()
-        return thumbnails, summarize_quality(q_metrics)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
 
     pcts, lbls = get_sample_points(num_points)
     total_pts = len(pcts)
@@ -184,6 +216,8 @@ def extract_raw_thumbnails(filepath, num_points=4):
                     "timestamp_sec": target_frame / fps
                 })
     cap.release()
-    return thumbnails, summarize_quality(q_metrics)
+    return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
+
+
 
 

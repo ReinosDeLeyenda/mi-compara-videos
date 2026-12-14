@@ -3,6 +3,7 @@ from tkinter import ttk
 import cv2
 from PIL import Image, ImageTk
 from media_analyzer import format_timestamp
+from sync_player import open_sync_player
 
 def show_enlarged_window(parent_app, row, thumb_idx):
     active_cols = [
@@ -21,6 +22,14 @@ def show_enlarged_window(parent_app, row, thumb_idx):
         popup.geometry("1600x900")
 
     parent_app.popup_image_references.clear()
+
+    top_bar = ttk.Frame(popup, padding=(6, 4))
+    top_bar.pack(fill=tk.X)
+    ttk.Button(
+        top_bar,
+        text="▶️ Reproducir vídeo sincronizado desde este punto",
+        command=lambda: (popup.destroy(), open_sync_player(parent_app, row, thumb_idx))
+    ).pack(side=tk.LEFT)
 
     num_items = len(active_cols)
     cols_per_row = 2 if num_items > 1 else 1

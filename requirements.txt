@@ -2,3 +2,4 @@
 Pillow
 numpy
 pyinstaller
+deep-translator
