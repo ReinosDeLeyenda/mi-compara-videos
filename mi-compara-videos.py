@@ -3,10 +3,10 @@ import tkinter as tk
 from tkinter import ttk, messagebox
 
 from ui_components import DirectoryColumn
+from ui_layout import build_main_ui
 from comparison_worker import run_comparison_job
 from row_renderer import render_episode_card
 from config_manager import save_app_config, load_app_config, build_quality_summary_text
-from urls_dialog import show_urls_dialog
 
 class MediaComparatorApp:
     def __init__(self, root):
@@ -16,73 +16,16 @@ class MediaComparatorApp:
 
         self.columns, self.image_references, self.popup_image_references = [], [], []
         self.ui_thumb_widgets, self.processed_rows = {}, []
+        self.file_data_cache, self.fp_cache = {}, {}
         self._loading_config, self._current_job_id = False, 0
         self.episode_urls = []
 
-        self._build_ui()
+        build_main_ui(self)
         self.load_config()
 
-    def _build_ui(self):
-        ctrl = ttk.Frame(self.root, padding=(10, 10, 10, 4))
-        ctrl.pack(fill="x")
-
-        ttk.Button(ctrl, text="➕ Añadir Directorio", command=self.add_column).pack(side="left", padx=4)
-        ttk.Button(ctrl, text="🗑️ Borrar Directorios", command=self.clear_directories).pack(side="left", padx=4)
-        ttk.Button(ctrl, text="🌐 Listas URL", command=lambda: show_urls_dialog(self)).pack(side="left", padx=4)
-        self.btn_compare = ttk.Button(ctrl, text="🔍 Comparar Archivos", command=self.start_comparison)
-        self.btn_compare.pack(side="left", padx=10)
-
-        ttk.Label(ctrl, text="Emparejar:").pack(side="left", padx=(6, 3))
-        self.match_mode_var = tk.StringVar(value="Visual (Contenido)")
-        ttk.Combobox(
-            ctrl, textvariable=self.match_mode_var,
-            values=["Visual (Contenido)", "Lista Web (URLs)", "Título (Difuso)", "Nombre (S01E01 / 1x01)"],
-            state="readonly", width=21
-        ).pack(side="left")
-
-        ttk.Label(ctrl, text="Puntos:").pack(side="left", padx=(8, 3))
-        self.num_points_var = tk.StringVar(value="4")
-        pts_sb = ttk.Spinbox(ctrl, from_=4, to=400, increment=4, textvariable=self.num_points_var, width=5, command=self.save_config)
-        pts_sb.pack(side="left")
-        pts_sb.bind("<FocusOut>", lambda e: self.save_config())
-
-        ttk.Label(ctrl, text="Rango:").pack(side="left", padx=(8, 3))
-        self.scan_range_var = tk.StringVar(value="±5s")
-        ttk.Combobox(ctrl, textvariable=self.scan_range_var, values=["±5s", "±15s", "±30s", "±60s", "±90s"], state="readonly", width=5).pack(side="left")
-
-        self.status_var = tk.StringVar(value="Listo.")
-        ttk.Label(ctrl, textvariable=self.status_var, foreground="gray").pack(side="left", padx=10)
-
-        self.progress_frame = ttk.Frame(self.root, padding=(15, 2, 15, 6))
-        self.progress_var = tk.DoubleVar(value=0.0)
-        ttk.Progressbar(self.progress_frame, variable=self.progress_var, maximum=100.0).pack(side="left", fill="x", expand=True, padx=(0, 10))
-        self.progress_pct_var = tk.StringVar(value="0%")
-        ttk.Label(self.progress_frame, textvariable=self.progress_pct_var, width=6, font=("Segoe UI", 9, "bold")).pack(side="right")
-
-        self.dirs_container = ttk.Frame(self.root, padding=(10, 4, 10, 6))
-        self.dirs_container.pack(fill="x")
-
-        self.summary_frame = ttk.LabelFrame(self.root, text="🏆 Resumen de Calidad Visual (Victorias por Directorio)", padding=(10, 4))
-        self.summary_var = tk.StringVar(value="")
-        ttk.Label(self.summary_frame, textvariable=self.summary_var, font=("Segoe UI", 9, "bold"), foreground="#0052cc").pack(anchor="w")
-
-        wrapper = ttk.Frame(self.root)
-        wrapper.pack(fill="both", expand=True, padx=10, pady=5)
-
-        self.canvas = tk.Canvas(wrapper, bg="#f4f4f4")
-        v_scroll = ttk.Scrollbar(wrapper, orient="vertical", command=self.canvas.yview)
-        h_scroll = ttk.Scrollbar(wrapper, orient="horizontal", command=self.canvas.xview)
-
-        self.scrollable_frame = ttk.Frame(self.canvas)
-        self.canvas_window = self.canvas.create_window((0, 0), window=self.scrollable_frame, anchor="nw")
-        self.scrollable_frame.bind("<Configure>", lambda e: self.canvas.configure(scrollregion=self.canvas.bbox("all")))
-        self.canvas.bind("<Configure>", lambda e: self.canvas.itemconfig(self.canvas_window, width=max(e.width, len(self.columns) * 380)))
-        self.canvas.configure(yscrollcommand=v_scroll.set, xscrollcommand=h_scroll.set)
-
-        v_scroll.pack(side="right", fill="y")
-        h_scroll.pack(side="bottom", fill="x")
-        self.canvas.pack(side="left", fill="both", expand=True)
-        self.canvas.bind_all("<MouseWheel>", lambda e: self.canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+    def _on_match_mode_changed(self, event=None):
+        if self.file_data_cache:
+            self.start_comparison()
 
     def _show_progress(self, val=0.0, text=None):
         if not self.progress_frame.winfo_ismapped():
@@ -125,12 +68,14 @@ class MediaComparatorApp:
             c.frame.destroy()
         self.columns.clear()
         self._reset_results_view()
+        self.file_data_cache.clear()
+        self.fp_cache.clear()
         self.btn_compare.config(state="normal")
         self.add_column()
         self.add_column()
         self._loading_config = False
         self.save_config()
-        self.status_var.set("Directorios borrados y restablecidos a 2 columnas.")
+        self.status_var.set("Directorios borrados y caché limpiada.")
 
     def _reset_results_view(self):
         for w in self.scrollable_frame.winfo_children():
@@ -180,7 +125,7 @@ class MediaComparatorApp:
         job_id = self._current_job_id
         self.btn_compare.config(state="disabled")
         self._reset_results_view()
-        self._show_progress(0.0, "Buscando y emparejando episodios...")
+        self._show_progress(0.0, "Emparejando episodios (usando caché si disponible)...")
 
         try:
             pts = max(4, min(400, int(self.num_points_var.get())))

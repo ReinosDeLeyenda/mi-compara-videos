@@ -12,14 +12,15 @@ def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", ep
             if job_id == app._current_job_id:
                 app.root.after(0, lambda p=pct, m=msg: app._show_progress(p, m))
 
-        matched_rows = build_matched_groups(paths, mode=match_mode, progress_cb=prog_cb, episode_urls=episode_urls)
+        matched_rows = build_matched_groups(
+            paths, mode=match_mode, progress_cb=prog_cb,
+            episode_urls=episode_urls, fp_cache=app.fp_cache
+        )
         if not matched_rows:
             app.root.after(0, lambda: app._on_finished(0, job_id))
             return
 
-        total_files = sum(
-            1 for _, cols in matched_rows for fpaths in cols.values() if fpaths
-        )
+        total_files = sum(1 for _, cols in matched_rows for fpaths in cols.values() if fpaths)
         base_offset = 45.0 if match_mode == "visual" else 0.0
         scale_span = 100.0 - base_offset
         done = 0
@@ -36,21 +37,39 @@ def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", ep
                     fpath = fpaths[0]
                     fname = os.path.basename(fpath)
                     done += 1
-                    pct = base_offset + (done / max(1, total_files)) * scale_span
-                    app.root.after(0, lambda p=pct, m=f"Analizando [{done}/{total_files}]: {fname}": (
-                        app._show_progress(p, m) if job_id == app._current_job_id else None
-                    ))
-                    meta = get_media_metadata(fpath)
-                    try:
-                        br_val = int(str(meta.get("bitrate", "0")).split()[0])
-                    except Exception:
-                        br_val = 0
-                    thumbs, q_sum = extract_raw_thumbnails(fpath, num_points=num_points, bitrate_kbps=br_val)
-                    row_data["cols"][col_idx] = {
-                        "filepath": fpath, "filename": fname,
-                        "extra_count": len(fpaths) - 1, "meta": meta,
-                        "thumbs": thumbs, "quality": q_sum
-                    }
+                    cache_key = (fpath, num_points)
+
+                    if cache_key in app.file_data_cache:
+                        cached = app.file_data_cache[cache_key]
+                        # Clonar diccionario para que is_best sea independiente por fila
+                        q_copy = dict(cached["quality"])
+                        q_copy["is_best"] = False
+                        row_data["cols"][col_idx] = {
+                            "filepath": fpath, "filename": fname,
+                            "extra_count": len(fpaths) - 1, "meta": cached["meta"],
+                            "thumbs": cached["thumbs"], "quality": q_copy,
+                            "bounds": cached["bounds"]
+                        }
+                    else:
+                        pct = base_offset + (done / max(1, total_files)) * scale_span
+                        app.root.after(0, lambda p=pct, m=f"Analizando [{done}/{total_files}]: {fname}": (
+                            app._show_progress(p, m) if job_id == app._current_job_id else None
+                        ))
+                        meta = get_media_metadata(fpath)
+                        try:
+                            br_val = int(str(meta.get("bitrate", "0")).split()[0])
+                        except Exception:
+                            br_val = 0
+                        thumbs, q_sum, bounds = extract_raw_thumbnails(fpath, num_points=num_points, bitrate_kbps=br_val)
+                        app.file_data_cache[cache_key] = {
+                            "meta": meta, "thumbs": thumbs,
+                            "quality": dict(q_sum), "bounds": bounds
+                        }
+                        row_data["cols"][col_idx] = {
+                            "filepath": fpath, "filename": fname,
+                            "extra_count": len(fpaths) - 1, "meta": meta,
+                            "thumbs": thumbs, "quality": q_sum, "bounds": bounds
+                        }
                 else:
                     row_data["cols"][col_idx] = None
 
@@ -137,4 +156,3 @@ def run_nearby_scan(app, row_idx, ref_col_idx, thumb_idx):
         ))
 
     threading.Thread(target=worker, daemon=True).start()
-

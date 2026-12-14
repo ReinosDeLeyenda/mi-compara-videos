@@ -16,14 +16,19 @@ def create_video_capture(filepath, use_gpu=False):
     return cv2.VideoCapture(filepath), False
 
 class SyncStream:
-    def __init__(self, col_idx, data, offset_sec=0.0):
+    def __init__(self, col_idx, data, start_sec=0.0, end_sec=None, speed_ratio=1.0):
         self.col_idx = col_idx
         self.data = data
-        self.offset_sec = offset_sec
         self.cap, self.hw_active = create_video_capture(data["filepath"], use_gpu=False)
         self.fps = (self.cap.get(cv2.CAP_PROP_FPS) or 25.0) if self.cap.isOpened() else 25.0
         self.tot_frames = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT)) if self.cap.isOpened() else 0
         self.dur_sec = (self.tot_frames / self.fps) if self.fps > 0 else 0.0
+
+        self.start_sec = start_sec
+        self.end_sec = end_sec if (end_sec and end_sec > start_sec) else self.dur_sec
+        self.speed_ratio = speed_ratio
+        self.offset_sec = start_sec
+
         self.last_f_idx = -1
         self.last_pil = None
         self.holder = None
@@ -51,10 +56,11 @@ class SyncStream:
         self.tk_img = ImageTk.PhotoImage(resized)
         self.holder.configure(image=self.tk_img)
 
-    def seek_and_draw(self, master_sec, force_seek=False, fast_scale=False):
+    def seek_and_draw(self, rel_master_sec, force_seek=False, fast_scale=False):
         if self.tot_frames <= 0:
             return
-        target_sec = max(0.0, min(self.dur_sec, master_sec + self.offset_sec))
+        # Mapear tiempo relativo útil aplicando proporción PAL/NTSC y corte de créditos
+        target_sec = max(self.start_sec, min(self.end_sec, self.start_sec + (rel_master_sec * self.speed_ratio)))
         target_f = max(0, min(self.tot_frames - 1, int(target_sec * self.fps)))
 
         if target_f == self.last_f_idx and not force_seek:
@@ -78,7 +84,7 @@ class SyncStream:
             hw_tag = " [GPU]" if self.hw_active else ""
             if self.ts_lbl:
                 self.ts_lbl.config(
-                    text=f"⏱️ {format_timestamp(target_sec)}  |  Frame: {target_f}{hw_tag}  |  🎥 {self.data['meta']['video']}"
+                    text=f"⏱️ {format_timestamp(target_sec)} (Útil: {format_timestamp(self.end_sec)}) | Frame: {target_f}{hw_tag}"
                 )
 
     def release(self):

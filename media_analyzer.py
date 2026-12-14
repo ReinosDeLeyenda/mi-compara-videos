@@ -183,32 +183,40 @@ def get_sample_points(num_points):
     lbls = ["Inicio" if i == 0 else f"{int(round(p * 100))}%" for i, p in enumerate(pcts)]
     return pcts, lbls
 
+from content_sync import find_active_bounds
+
 def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
     thumbnails, q_metrics = [], []
+    start_sec, end_sec, total_dur = find_active_bounds(filepath)
+    active_span = max(10.0, end_sec - start_sec)
+
     cap = cv2.VideoCapture(filepath)
     if not cap.isOpened():
-        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
 
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     if total_frames <= 0:
         cap.release()
-        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
 
     pcts, lbls = get_sample_points(num_points)
     total_pts = len(pcts)
-    # Elegir exactamente 4 índices equidistantes para mostrar en la interfaz
     display_indices = {0, total_pts // 3, (2 * total_pts) // 3, total_pts - 1} if total_pts > 4 else {0, 1, 2, 3}
 
     for idx, (pct, lbl) in enumerate(zip(pcts, lbls)):
-        target_frame = int(total_frames * pct)
+        # Calcular segundo dentro del tramo útil (ignorando créditos detectados)
+        target_sec = start_sec + (active_span * pct)
+        target_frame = max(0, min(total_frames - 1, int(target_sec * fps)))
         cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
         ret, frame = cap.read()
         if ret:
             q_metrics.append(analyze_frame_quality(frame))
             if idx in display_indices and len(thumbnails) < 4:
+                has_credits = (total_dur - end_sec) > 15.0
+                lbl_final = f"{lbl} [Sin créd.]" if (idx == total_pts - 1 and has_credits) else lbl
                 thumbnails.append({
-                    "label": lbl,
+                    "label": lbl_final,
                     "pct": pct,
                     "pil_img": frame_to_pil(frame, max_size=(480, 270)),
                     "hist": compute_hist(frame),
@@ -216,7 +224,8 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
                     "timestamp_sec": target_frame / fps
                 })
     cap.release()
-    return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps)
+    return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+
 
 
 

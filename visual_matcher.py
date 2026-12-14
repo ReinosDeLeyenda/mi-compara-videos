@@ -99,7 +99,9 @@ def fingerprint_similarity(fp1, fp2):
     n = min(len(fp1), len(fp2))
     return float(np.mean([cv2.compareHist(fp1[i], fp2[i], cv2.HISTCMP_CORREL) for i in range(n)]))
 
-def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None):
+def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None):
+    fp_cache = fp_cache if fp_cache is not None else {}
+
     if mode == "nombre":
         file_map = {}
         for col_idx, folder in enumerate(paths):
@@ -144,7 +146,9 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
         for idx, item in enumerate(all_items):
             if progress_cb:
                 progress_cb((idx / len(all_items)) * 45.0, f"Huella visual [{idx+1}/{len(all_items)}]: {item['name']}")
-            item["fp"] = get_video_fingerprint(item["path"])
+            if item["path"] not in fp_cache:
+                fp_cache[item["path"]] = get_video_fingerprint(item["path"])
+            item["fp"] = fp_cache[item["path"]]
 
     anchor_cols = [c for c in range(len(paths)) if col_files[c]]
     rows = []
