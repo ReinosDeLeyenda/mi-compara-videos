@@ -1,11 +1,12 @@
 ﻿import os
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import unicodedata
 from collections import Counter
 from difflib import SequenceMatcher
 import cv2
 import numpy as np
-from media_analyzer import VIDEO_EXTENSIONS, extract_match_key
+from media_analyzer import VIDEO_EXTENSIONS, extract_match_key, open_hw_capture
 from episode_list_scraper import fetch_episode_entries, match_title_to_web_entry
 
 try:
@@ -72,7 +73,7 @@ def title_similarity(t1, t2):
     return max(seq_ratio, (seq_ratio * 0.45) + (jaccard * 0.55))
 
 def get_video_fingerprint(filepath):
-    cap = cv2.VideoCapture(filepath)
+    cap = open_hw_capture(filepath)
     if not cap.isOpened():
         return []
     tot_f = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
@@ -99,7 +100,19 @@ def fingerprint_similarity(fp1, fp2):
     n = min(len(fp1), len(fp2))
     return float(np.mean([cv2.compareHist(fp1[i], fp2[i], cv2.HISTCMP_CORREL) for i in range(n)]))
 
-def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None):
+import re
+
+def shift_episode_key(key, offset):
+    if offset == 0:
+        return key
+    m = re.match(r'^S(\d{2})E(\d{2,3})$', key)
+    if m:
+        s, e = int(m.group(1)), int(m.group(2)) + offset
+        if e > 0:
+            return f"S{s:02d}E{e:02d}"
+    return key
+
+def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None, ep_offset=0):
     fp_cache = fp_cache if fp_cache is not None else {}
 
     if mode == "nombre":
@@ -109,7 +122,9 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
                 continue
             for fname in sorted(os.listdir(folder)):
                 if os.path.splitext(fname)[1].lower() in VIDEO_EXTENSIONS:
-                    key = extract_match_key(fname)
+                    raw_key = extract_match_key(fname)
+                    # Aplicar el offset a partir de la segunda columna (col_idx > 0)
+                    key = shift_episode_key(raw_key, ep_offset) if col_idx > 0 else raw_key
                     file_map.setdefault(key, {}).setdefault(col_idx, []).append(os.path.join(folder, fname))
         return [(k, file_map[k]) for k in sorted(file_map.keys())]
 
@@ -143,12 +158,24 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
                 progress_cb((idx / len(all_items)) * 30.0, f"Traduciendo título [{idx+1}/{len(all_items)}]: {item['clean_title']}")
             item["en_title"] = translate_to_english(item["clean_title"])
     elif mode == "visual":
-        for idx, item in enumerate(all_items):
-            if progress_cb:
-                progress_cb((idx / len(all_items)) * 45.0, f"Huella visual [{idx+1}/{len(all_items)}]: {item['name']}")
-            if item["path"] not in fp_cache:
-                fp_cache[item["path"]] = get_video_fingerprint(item["path"])
-            item["fp"] = fp_cache[item["path"]]
+        to_compute = [it for it in all_items if it["path"] not in fp_cache]
+        for it in all_items:
+            if it["path"] in fp_cache:
+                it["fp"] = fp_cache[it["path"]]
+
+        if to_compute:
+            workers = min(8, os.cpu_count() or 4)
+            done_fp = 0
+            with ThreadPoolExecutor(max_workers=workers) as ex:
+                fut_map = {ex.submit(get_video_fingerprint, it["path"]): it for it in to_compute}
+                for fut in as_completed(fut_map):
+                    it = fut_map[fut]
+                    fp = fut.result()
+                    fp_cache[it["path"]] = fp
+                    it["fp"] = fp
+                    done_fp += 1
+                    if progress_cb:
+                        progress_cb((done_fp / len(to_compute)) * 45.0, f"Huella visual paralela [{done_fp}/{len(to_compute)}]: {it['name']}")
 
     anchor_cols = [c for c in range(len(paths)) if col_files[c]]
     rows = []
@@ -192,3 +219,6 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
 
             rows.append(("  ↔  ".join(label_parts), group))
     return rows
+
+
+

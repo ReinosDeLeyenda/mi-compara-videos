@@ -6,6 +6,23 @@ import cv2
 import numpy as np
 from PIL import Image
 
+# Activar OpenCL (aceleración GPU universal sin CUDA) si está disponible
+if hasattr(cv2, "ocl") and cv2.ocl.haveOpenCL():
+    cv2.ocl.setUseOpenCL(True)
+
+def open_hw_capture(filepath):
+    """Abre VideoCapture usando aceleración de hardware (D3D11/VAAPI/VideoToolbox) si existe."""
+    if hasattr(cv2, "CAP_PROP_HW_ACCELERATION") and hasattr(cv2, "VIDEO_ACCELERATION_ANY"):
+        try:
+            cap = cv2.VideoCapture(filepath, cv2.CAP_FFMPEG, [
+                cv2.CAP_PROP_HW_ACCELERATION, cv2.VIDEO_ACCELERATION_ANY
+            ])
+            if cap.isOpened():
+                return cap
+        except Exception:
+            pass
+    return cv2.VideoCapture(filepath)
+
 VIDEO_EXTENSIONS = {'.mp4', '.mkv', '.avi', '.mov', '.wmv', '.flv', '.webm', '.m4v', '.ts'}
 
 def extract_match_key(filename):
@@ -38,32 +55,36 @@ def crop_black_bars(gray):
     return gray
 
 def analyze_frame_quality(frame_bgr):
-    gray_orig = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2GRAY)
+    # Usar UMat para ejecutar conversión de color, resize y filtros en GPU (OpenCL)
+    u_bgr = cv2.UMat(frame_bgr)
+    u_gray = cv2.cvtColor(u_bgr, cv2.COLOR_BGR2GRAY)
+    gray_orig = u_gray.get()
+
     gray_active = crop_black_bars(gray_orig)
     h, w = gray_active.shape
     pixels = float(w * h)
 
-    # Normalizar ambas fuentes a una altura estándar de 720p (escalando hacia arriba las de baja res)
-    # Así un 360p muestra su desenfoque real al ampliarse frente a un 1080p nativo
     target_h = 720
     scale = target_h / float(max(1, h))
     target_w = max(1, int(w * scale))
     interp = cv2.INTER_CUBIC if scale > 1.0 else cv2.INTER_AREA
-    gray_norm = cv2.resize(gray_active, (target_w, target_h), interpolation=interp)
 
-    gray_f = gray_norm.astype(np.float32)
+    u_active = cv2.UMat(gray_active)
+    u_norm = cv2.resize(u_active, (target_w, target_h), interpolation=interp)
 
-    # 1. Nitidez en espacio normalizado (Varianza del Laplaciano)
-    lap = cv2.Laplacian(gray_f, cv2.CV_32F)
+    # 1. Nitidez en GPU (Laplaciano)
+    u_lap = cv2.Laplacian(u_norm, cv2.CV_32F)
+    lap = u_lap.get()
     sharpness = float(np.var(lap))
 
-    # 2. Ruido / Grano sobre resolución nativa (Immerkaer)
-    native_f = gray_active.astype(np.float32)
+    # 2. Ruido / Grano en GPU (filter2D)
     kernel = np.array([[1, -2, 1], [-2, 4, -2], [1, -2, 1]], dtype=np.float32)
-    sigma = cv2.filter2D(native_f, -1, kernel)
+    u_sigma = cv2.filter2D(u_active, cv2.CV_32F, kernel)
+    sigma = u_sigma.get()
     noise = float(np.mean(np.abs(sigma)) * np.sqrt(0.5 * np.pi) / 6.0)
 
-    # 3. Bloques de compresión 8x8 sobre resolución nativa
+    # 3. Bloques de compresión 8x8
+    native_f = gray_active.astype(np.float32)
     diff_x = np.abs(native_f[:, 1:] - native_f[:, :-1])
     if diff_x.shape[1] >= 16:
         b_edges = np.mean(diff_x[:, 7::8])
@@ -190,7 +211,7 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
     start_sec, end_sec, total_dur = find_active_bounds(filepath)
     active_span = max(10.0, end_sec - start_sec)
 
-    cap = cv2.VideoCapture(filepath)
+    cap = open_hw_capture(filepath)
     if not cap.isOpened():
         return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
 
@@ -225,6 +246,7 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
                 })
     cap.release()
     return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+
 
 
 

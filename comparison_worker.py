@@ -1,12 +1,13 @@
 ﻿import os
 import threading
+from concurrent.futures import ThreadPoolExecutor, as_completed
 import cv2
 from media_analyzer import (
     get_media_metadata, extract_raw_thumbnails, compute_hist, frame_to_pil
 )
 from visual_matcher import build_matched_groups
 
-def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", episode_urls=None):
+def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", episode_urls=None, ep_offset=0):
     def worker():
         def prog_cb(pct, msg):
             if job_id == app._current_job_id:
@@ -14,69 +15,81 @@ def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", ep
 
         matched_rows = build_matched_groups(
             paths, mode=match_mode, progress_cb=prog_cb,
-            episode_urls=episode_urls, fp_cache=app.fp_cache
+            episode_urls=episode_urls, fp_cache=app.fp_cache, ep_offset=ep_offset
         )
         if not matched_rows:
             app.root.after(0, lambda: app._on_finished(0, job_id))
             return
 
-        total_files = sum(1 for _, cols in matched_rows for fpaths in cols.values() if fpaths)
+        # Recolectar archivos únicos que aún no están en caché
+        unique_to_analyze = {}
+        for _, cols_dict in matched_rows:
+            for fpaths in cols_dict.values():
+                if fpaths:
+                    fpath = fpaths[0]
+                    if (fpath, num_points) not in app.file_data_cache:
+                        unique_to_analyze[fpath] = os.path.basename(fpath)
+
         base_offset = 45.0 if match_mode == "visual" else 0.0
         scale_span = 100.0 - base_offset
-        done = 0
+        total_new = len(unique_to_analyze)
+        cache_lock = threading.Lock()
 
+        def analyze_single_file(fpath):
+            if job_id != app._current_job_id:
+                return None
+            meta = get_media_metadata(fpath)
+            try:
+                br_val = int(str(meta.get("bitrate", "0")).split()[0])
+            except Exception:
+                br_val = 0
+            thumbs, q_sum, bounds = extract_raw_thumbnails(fpath, num_points=num_points, bitrate_kbps=br_val)
+            entry = {"meta": meta, "thumbs": thumbs, "quality": dict(q_sum), "bounds": bounds}
+            with cache_lock:
+                app.file_data_cache[(fpath, num_points)] = entry
+            return entry
+
+        if total_new > 0:
+            workers = min(8, os.cpu_count() or 4)
+            done_count = 0
+            with ThreadPoolExecutor(max_workers=workers) as executor:
+                futures = {executor.submit(analyze_single_file, fp): fp for fp in unique_to_analyze}
+                for fut in as_completed(futures):
+                    if job_id != app._current_job_id:
+                        return
+                    fp = futures[fut]
+                    fut.result()
+                    done_count += 1
+                    pct = base_offset + (done_count / total_new) * scale_span
+                    fname = unique_to_analyze[fp]
+                    app.root.after(0, lambda p=pct, m=f"Analizando en paralelo [{done_count}/{total_new}]: {fname}": (
+                        app._show_progress(p, m) if job_id == app._current_job_id else None
+                    ))
+
+        # Construir y renderizar filas ordenadas desde la caché ya poblada
         for row_label, cols_dict in matched_rows:
             if job_id != app._current_job_id:
                 return
             row_data = {"match_key": row_label, "cols": {}}
             for col_idx in range(len(paths)):
-                if job_id != app._current_job_id:
-                    return
                 fpaths = cols_dict.get(col_idx, [])
                 if fpaths:
                     fpath = fpaths[0]
-                    fname = os.path.basename(fpath)
-                    done += 1
-                    cache_key = (fpath, num_points)
-
-                    if cache_key in app.file_data_cache:
-                        cached = app.file_data_cache[cache_key]
-                        # Clonar diccionario para que is_best sea independiente por fila
+                    cached = app.file_data_cache.get((fpath, num_points))
+                    if cached:
                         q_copy = dict(cached["quality"])
                         q_copy["is_best"] = False
                         row_data["cols"][col_idx] = {
-                            "filepath": fpath, "filename": fname,
+                            "filepath": fpath, "filename": os.path.basename(fpath),
                             "extra_count": len(fpaths) - 1, "meta": cached["meta"],
                             "thumbs": cached["thumbs"], "quality": q_copy,
                             "bounds": cached["bounds"]
-                        }
-                    else:
-                        pct = base_offset + (done / max(1, total_files)) * scale_span
-                        app.root.after(0, lambda p=pct, m=f"Analizando [{done}/{total_files}]: {fname}": (
-                            app._show_progress(p, m) if job_id == app._current_job_id else None
-                        ))
-                        meta = get_media_metadata(fpath)
-                        try:
-                            br_val = int(str(meta.get("bitrate", "0")).split()[0])
-                        except Exception:
-                            br_val = 0
-                        thumbs, q_sum, bounds = extract_raw_thumbnails(fpath, num_points=num_points, bitrate_kbps=br_val)
-                        app.file_data_cache[cache_key] = {
-                            "meta": meta, "thumbs": thumbs,
-                            "quality": dict(q_sum), "bounds": bounds
-                        }
-                        row_data["cols"][col_idx] = {
-                            "filepath": fpath, "filename": fname,
-                            "extra_count": len(fpaths) - 1, "meta": meta,
-                            "thumbs": thumbs, "quality": q_sum, "bounds": bounds
                         }
                 else:
                     row_data["cols"][col_idx] = None
 
             valid = [c for c in row_data["cols"].values() if c and c["quality"]["score"] > 0]
             if len(valid) > 1:
-                for c in valid:
-                    c["quality"]["is_best"] = False
                 max(valid, key=lambda x: x["quality"]["score"])["quality"]["is_best"] = True
 
             if job_id == app._current_job_id:
@@ -156,3 +169,4 @@ def run_nearby_scan(app, row_idx, ref_col_idx, thumb_idx):
         ))
 
     threading.Thread(target=worker, daemon=True).start()
+

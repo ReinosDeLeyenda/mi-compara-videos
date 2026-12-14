@@ -3,7 +3,7 @@ from ui_components import ResponsiveImageLabel
 from enlarged_viewer import show_enlarged_window
 from comparison_worker import run_nearby_scan
 from sync_player import open_sync_player
-from row_actions import move_cell_vertical
+from row_actions import move_cell_vertical, open_assign_episode_dialog
 
 def render_episode_card(app, paths, row_data, append_to_list=True):
     if append_to_list:
@@ -37,7 +37,14 @@ def render_episode_card(app, paths, row_data, append_to_list=True):
 
         data = row_data["cols"][col_idx]
         if not data:
-            ttk.Label(cell, text="❌ Hueco vacío (usa ⬆️/⬇️ para mover)", foreground="red").pack(pady=35)
+            empty_box = ttk.Frame(cell)
+            empty_box.pack(pady=28)
+            ttk.Label(empty_box, text="❌ Sin episodio emparejado en este directorio", foreground="red").pack(pady=(0, 8))
+            ttk.Button(
+                empty_box,
+                text="🔎 Buscar y asignar episodio",
+                command=lambda r=row_idx, c=col_idx: open_assign_episode_dialog(app, r, c)
+            ).pack()
             continue
 
         meta = data["meta"]
@@ -74,3 +81,4 @@ def render_episode_card(app, paths, row_data, append_to_list=True):
 
             ttk.Button(t_box, text="🔍 Escanear cerca", command=lambda r=row_idx, c=col_idx, t=t_idx: run_nearby_scan(app, r, c, t)).pack(fill="x", pady=(2, 0))
             app.ui_thumb_widgets[(row_idx, col_idx, t_idx)] = {"img_lbl": img_lbl, "txt_lbl": txt_lbl}
+

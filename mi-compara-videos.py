@@ -137,7 +137,11 @@ class MediaComparatorApp:
         mode = "visual" if "Visual" in raw_m else ("web" if "Web" in raw_m else ("titulo" if "Título" in raw_m else "nombre"))
         self.canvas.update_idletasks()
         self.canvas.itemconfig(self.canvas_window, width=max(self.canvas.winfo_width(), len(paths) * 380))
-        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls)
+        try:
+            ep_off = int(self.ep_offset_var.get())
+        except ValueError:
+            ep_off = 0
+        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls, ep_offset=ep_off)
 
     def _append_row_ui(self, paths, row_data, job_id):
         if job_id == self._current_job_id:
@@ -158,3 +162,4 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = MediaComparatorApp(root)
     root.mainloop()
+
