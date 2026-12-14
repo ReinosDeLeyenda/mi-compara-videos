@@ -203,7 +203,9 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
                         else:
                             sim = title_similarity(item["clean_title"], cand["clean_title"])
                     elif mode == "titulo":
-                        sim = title_similarity(item["en_title"], cand["en_title"])
+                        sim_orig = title_similarity(item["clean_title"], cand["clean_title"])
+                        sim_trans = title_similarity(item["en_title"], cand["en_title"])
+                        sim = max(sim_orig, sim_trans)
                     else:
                         sim = fingerprint_similarity(item["fp"], cand["fp"])
 
@@ -219,6 +221,7 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
 
             rows.append(("  ↔  ".join(label_parts), group))
     return rows
+
 
 
 

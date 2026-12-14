@@ -1,6 +1,7 @@
 ﻿import tkinter as tk
 from tkinter import ttk
 from urls_dialog import show_urls_dialog
+from session_storage import export_comparison_session, import_comparison_session
 
 def build_main_ui(app):
     ctrl = ttk.Frame(app.root, padding=(10, 10, 10, 4))
@@ -9,6 +10,8 @@ def build_main_ui(app):
     ttk.Button(ctrl, text="➕ Añadir Directorio", command=app.add_column).pack(side="left", padx=4)
     ttk.Button(ctrl, text="🗑️ Borrar Directorios", command=app.clear_directories).pack(side="left", padx=4)
     ttk.Button(ctrl, text="🌐 Listas URL", command=lambda: show_urls_dialog(app)).pack(side="left", padx=4)
+    ttk.Button(ctrl, text="💾 Guardar", command=lambda: export_comparison_session(app)).pack(side="left", padx=3)
+    ttk.Button(ctrl, text="📂 Cargar", command=lambda: import_comparison_session(app)).pack(side="left", padx=3)
     app.btn_compare = ttk.Button(ctrl, text="🔍 Comparar Archivos", command=app.start_comparison)
     app.btn_compare.pack(side="left", padx=10)
 
@@ -72,4 +75,3 @@ def build_main_ui(app):
     h_scroll.pack(side="bottom", fill="x")
     app.canvas.pack(side="left", fill="both", expand=True)
     app.canvas.bind_all("<MouseWheel>", lambda e: app.canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
-
