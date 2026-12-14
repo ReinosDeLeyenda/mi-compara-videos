@@ -3,7 +3,7 @@ import json
 
 CONFIG_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "config.conf")
 
-def save_app_config(columns, num_points=4, episode_urls=None):
+def save_app_config(columns, num_points=4, episode_urls=None, thread_setting="Auto"):
     try:
         existing_urls = load_episode_urls() if episode_urls is None else episode_urls
         paths = [c.path_var.get().strip() for c in columns]
@@ -11,7 +11,8 @@ def save_app_config(columns, num_points=4, episode_urls=None):
             json.dump({
                 "directories": paths,
                 "num_points": int(num_points),
-                "episode_urls": existing_urls
+                "episode_urls": existing_urls,
+                "threads": str(thread_setting)
             }, f, indent=4, ensure_ascii=False)
     except Exception:
         pass
@@ -24,14 +25,15 @@ def load_app_config():
                 return (
                     data.get("directories", []),
                     max(4, min(400, int(data.get("num_points", 4)))),
-                    data.get("episode_urls", [])
+                    data.get("episode_urls", []),
+                    str(data.get("threads", "Auto"))
                 )
         except Exception:
             pass
-    return [], 4, []
+    return [], 4, [], "Auto"
 
 def load_episode_urls():
-    _, _, urls = load_app_config()
+    _, _, urls, _ = load_app_config()
     return urls
 
 def build_quality_summary_text(columns, processed_rows):

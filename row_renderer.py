@@ -12,6 +12,11 @@ def render_episode_card(app, paths, row_data, append_to_list=True):
     else:
         row_idx = app.processed_rows.index(row_data)
 
+    # Si está desmarcado "Mostrar emparejados", ocultar filas que ya tienen todas sus columnas completas
+    is_fully_matched = all(row_data["cols"].get(i) is not None for i in range(len(paths)))
+    if is_fully_matched and not app.show_matched_var.get():
+        return
+
     card = ttk.LabelFrame(app.scrollable_frame, text=f"🎬 {row_data['match_key']}", padding=10)
     card.pack(fill="x", expand=True, padx=5, pady=8)
 
@@ -81,4 +86,5 @@ def render_episode_card(app, paths, row_data, append_to_list=True):
 
             ttk.Button(t_box, text="🔍 Escanear cerca", command=lambda r=row_idx, c=col_idx, t=t_idx: run_nearby_scan(app, r, c, t)).pack(fill="x", pady=(2, 0))
             app.ui_thumb_widgets[(row_idx, col_idx, t_idx)] = {"img_lbl": img_lbl, "txt_lbl": txt_lbl}
+
 

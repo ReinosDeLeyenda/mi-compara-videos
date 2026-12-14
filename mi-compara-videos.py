@@ -50,13 +50,14 @@ class MediaComparatorApp:
 
     def save_config(self):
         if not self._loading_config:
-            save_app_config(self.columns, self.num_points_var.get(), self.episode_urls)
+            save_app_config(self.columns, self.num_points_var.get(), self.episode_urls, self.threads_var.get())
 
     def load_config(self):
         self._loading_config = True
-        saved, pts, urls = load_app_config()
+        saved, pts, urls, th = load_app_config()
         self.num_points_var.set(str(pts))
         self.episode_urls = urls
+        self.threads_var.set(th)
         for p in (saved if len(saved) >= 2 else [saved[0] if saved else "", ""]):
             self.add_column(p)
         self._loading_config = False
@@ -105,14 +106,26 @@ class MediaComparatorApp:
         self.save_config()
 
     def redraw_all_rows(self):
+        self._render_job_seq = getattr(self, "_render_job_seq", 0) + 1
+        seq = self._render_job_seq
         paths = [c.path_var.get().strip() for c in self.columns]
         for w in self.scrollable_frame.winfo_children():
             w.destroy()
         self.image_references.clear()
         self.ui_thumb_widgets.clear()
-        for r_data in self.processed_rows:
-            render_episode_card(self, paths, r_data, append_to_list=False)
         self._update_quality_summary()
+
+        rows_snapshot = list(self.processed_rows)
+        def render_batch(start_idx=0):
+            if seq != self._render_job_seq:
+                return
+            end_idx = min(len(rows_snapshot), start_idx + 12)
+            for idx in range(start_idx, end_idx):
+                render_episode_card(self, paths, rows_snapshot[idx], append_to_list=False)
+            if end_idx < len(rows_snapshot):
+                self.root.after(15, lambda: render_batch(end_idx))
+
+        render_batch(0)
 
     def start_comparison(self):
         self.save_config()
@@ -141,7 +154,7 @@ class MediaComparatorApp:
             ep_off = int(self.ep_offset_var.get())
         except ValueError:
             ep_off = 0
-        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls, ep_offset=ep_off)
+        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls, ep_offset=ep_off, thread_setting=self.threads_var.get())
 
     def _append_row_ui(self, paths, row_data, job_id):
         if job_id == self._current_job_id:
@@ -162,4 +175,6 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = MediaComparatorApp(root)
     root.mainloop()
+
+
 

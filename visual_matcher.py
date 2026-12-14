@@ -1,5 +1,4 @@
 ﻿import os
-from concurrent.futures import ThreadPoolExecutor, as_completed
 import re
 import unicodedata
 from collections import Counter
@@ -17,11 +16,11 @@ except ImportError:
 
 NOISE_WORDS = {
     "1080p", "720p", "480p", "360p", "2160p", "4k", "hd", "sd", "full", "episode",
-    "episodio", "capitulo", "cap", "temporada", "season", "spanish", "espanol",
+    "episodes", "episodio", "capitulo", "cap", "temporada", "season", "spanish", "espanol",
     "castellano", "latino", "english", "ingles", "dual", "sub", "subs", "vose",
     "x264", "x265", "h264", "h265", "hevc", "aac", "ac3", "mp3", "web", "webrip",
     "bluray", "bdrip", "dvdrip", "hdtv", "remastered", "uncut", "avi", "mkv", "mp4",
-    "parte", "part", "pt"
+    "parte", "part", "pt", "the", "of", "el", "la", "los", "las", "de", "del"
 }
 
 _translation_cache = {}
@@ -67,10 +66,12 @@ def get_folder_clean_titles(filenames):
 def title_similarity(t1, t2):
     if not t1 or not t2:
         return 0.0
+    if t1 == t2:
+        return 1.0
     seq_ratio = SequenceMatcher(None, t1, t2).ratio()
     w1, w2 = set(t1.split()), set(t2.split())
     jaccard = len(w1 & w2) / max(1, len(w1 | w2))
-    return max(seq_ratio, (seq_ratio * 0.45) + (jaccard * 0.55))
+    return max(seq_ratio, (seq_ratio * 0.4) + (jaccard * 0.6))
 
 def get_video_fingerprint(filepath):
     cap = open_hw_capture(filepath)
@@ -81,12 +82,12 @@ def get_video_fingerprint(filepath):
         cap.release()
         return []
     hists = []
-    for i in range(8):
-        pct = 0.15 + (0.70 * i / 7.0)
+    for i in range(5):
+        pct = 0.18 + (0.64 * i / 4.0)
         cap.set(cv2.CAP_PROP_POS_FRAMES, int(tot_f * pct))
         ret, frame = cap.read()
         if ret:
-            small = cv2.resize(frame, (96, 54))
+            small = cv2.resize(frame, (64, 36))
             hsv = cv2.cvtColor(small, cv2.COLOR_BGR2HSV)
             h = cv2.calcHist([hsv], [0, 1], None, [16, 16], [0, 180, 0, 256])
             cv2.normalize(h, h, 0, 1, cv2.NORM_MINMAX)
@@ -100,8 +101,6 @@ def fingerprint_similarity(fp1, fp2):
     n = min(len(fp1), len(fp2))
     return float(np.mean([cv2.compareHist(fp1[i], fp2[i], cv2.HISTCMP_CORREL) for i in range(n)]))
 
-import re
-
 def shift_episode_key(key, offset):
     if offset == 0:
         return key
@@ -112,7 +111,7 @@ def shift_episode_key(key, offset):
             return f"S{s:02d}E{e:02d}"
     return key
 
-def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None, ep_offset=0):
+def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None, ep_offset=0, max_workers=8):
     fp_cache = fp_cache if fp_cache is not None else {}
 
     if mode == "nombre":
@@ -123,7 +122,6 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
             for fname in sorted(os.listdir(folder)):
                 if os.path.splitext(fname)[1].lower() in VIDEO_EXTENSIONS:
                     raw_key = extract_match_key(fname)
-                    # Aplicar el offset a partir de la segunda columna (col_idx > 0)
                     key = shift_episode_key(raw_key, ep_offset) if col_idx > 0 else raw_key
                     file_map.setdefault(key, {}).setdefault(col_idx, []).append(os.path.join(folder, fname))
         return [(k, file_map[k]) for k in sorted(file_map.keys())]
@@ -135,11 +133,12 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
             continue
         v_names = [f for f in sorted(os.listdir(folder)) if os.path.splitext(f)[1].lower() in VIDEO_EXTENSIONS]
         clean_map = get_folder_clean_titles(v_names)
-        for fname in v_names:
+        for idx_f, fname in enumerate(v_names):
             item = {
-                "col": col_idx, "path": os.path.join(folder, fname),
-                "name": fname, "clean_title": clean_map[fname],
-                "en_title": clean_map[fname], "fp": None, "used": False, "web_idx": None
+                "id": (col_idx, idx_f), "col": col_idx, "idx": idx_f,
+                "path": os.path.join(folder, fname), "name": fname,
+                "clean_title": clean_map[fname], "en_title": clean_map[fname],
+                "fp": None, "web_idx": None
             }
             col_files[col_idx].append(item)
             all_items.append(item)
@@ -155,73 +154,80 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
     elif mode == "titulo":
         for idx, item in enumerate(all_items):
             if progress_cb and HAS_TRANSLATOR:
-                progress_cb((idx / len(all_items)) * 30.0, f"Traduciendo título [{idx+1}/{len(all_items)}]: {item['clean_title']}")
+                progress_cb((idx / len(all_items)) * 30.0, f"Traduciendo [{idx+1}/{len(all_items)}]: {item['clean_title']}")
             item["en_title"] = translate_to_english(item["clean_title"])
     elif mode == "visual":
-        to_compute = [it for it in all_items if it["path"] not in fp_cache]
-        for it in all_items:
-            if it["path"] in fp_cache:
-                it["fp"] = fp_cache[it["path"]]
+        for idx, item in enumerate(all_items):
+            if progress_cb:
+                progress_cb((idx / len(all_items)) * 45.0, f"Huella visual [{idx+1}/{len(all_items)}]: {item['name']}")
+            if item["path"] not in fp_cache:
+                fp_cache[item["path"]] = get_video_fingerprint(item["path"])
+            item["fp"] = fp_cache[item["path"]]
 
-        if to_compute:
-            workers = min(8, os.cpu_count() or 4)
-            done_fp = 0
-            with ThreadPoolExecutor(max_workers=workers) as ex:
-                fut_map = {ex.submit(get_video_fingerprint, it["path"]): it for it in to_compute}
-                for fut in as_completed(fut_map):
-                    it = fut_map[fut]
-                    fp = fut.result()
-                    fp_cache[it["path"]] = fp
-                    it["fp"] = fp
-                    done_fp += 1
-                    if progress_cb:
-                        progress_cb((done_fp / len(to_compute)) * 45.0, f"Huella visual paralela [{done_fp}/{len(to_compute)}]: {it['name']}")
+    def compute_sim(a, b):
+        if mode == "web":
+            if a["web_idx"] is not None and a["web_idx"] == b["web_idx"]:
+                return 1.0
+            return title_similarity(a["clean_title"], b["clean_title"])
+        elif mode == "titulo":
+            return max(title_similarity(a["clean_title"], b["clean_title"]), title_similarity(a["en_title"], b["en_title"]))
+        return fingerprint_similarity(a["fp"], b["fp"])
 
+    # Emparejamiento Global Óptimo: evaluar todos los pares posibles y asignar primero los de mayor similitud
+    threshold = 0.58 if mode in ("titulo", "web") else 0.45
     anchor_cols = [c for c in range(len(paths)) if col_files[c]]
+    if not anchor_cols:
+        return []
+
+    base_col = anchor_cols[0]
+    assigned_pairs = {}  # (base_idx, other_col) -> (cand_item, sim)
+
+    for other_col in anchor_cols[1:]:
+        candidates_scores = []
+        for b_item in col_files[base_col]:
+            for c_item in col_files[other_col]:
+                s = compute_sim(b_item, c_item)
+                if s >= threshold:
+                    candidates_scores.append((s, b_item["idx"], c_item))
+
+        # Ordenar de mayor similitud (1.0) a menor para evitar robos
+        candidates_scores.sort(key=lambda x: x[0], reverse=True)
+        used_b, used_c = set(), set()
+        for s, b_idx, c_item in candidates_scores:
+            if b_idx not in used_b and c_item["idx"] not in used_c:
+                used_b.add(b_idx)
+                used_c.add(c_item["idx"])
+                assigned_pairs[(b_idx, other_col)] = (c_item, s)
+
     rows = []
-    threshold = 0.48 if mode in ("titulo", "web") else 0.42
+    used_by_col = {c: set() for c in anchor_cols}
 
-    for base_col in anchor_cols:
-        for item in col_files[base_col]:
-            if item["used"]:
-                continue
-            item["used"] = True
-            group = {base_col: [item["path"]]}
-            base_lbl = item["clean_title"].title() if (mode in ("titulo", "web") and item["clean_title"]) else extract_match_key(item["name"]).upper()
-            label_parts = [base_lbl]
+    # Construir filas siguiendo el orden limpio de la columna base
+    for b_item in col_files[base_col]:
+        used_by_col[base_col].add(b_item["idx"])
+        group = {base_col: [b_item["path"]]}
+        base_lbl = b_item["clean_title"].title() if (mode in ("titulo", "web") and b_item["clean_title"]) else extract_match_key(b_item["name"]).upper()
+        label_parts = [base_lbl]
 
-            for other_col in range(len(paths)):
-                if other_col == base_col:
-                    continue
-                best_cand, best_sim = None, threshold
-                for cand in col_files[other_col]:
-                    if cand["used"]:
-                        continue
-                    if mode == "web":
-                        if item["web_idx"] is not None and item["web_idx"] == cand["web_idx"]:
-                            sim = 1.0
-                        else:
-                            sim = title_similarity(item["clean_title"], cand["clean_title"])
-                    elif mode == "titulo":
-                        sim_orig = title_similarity(item["clean_title"], cand["clean_title"])
-                        sim_trans = title_similarity(item["en_title"], cand["en_title"])
-                        sim = max(sim_orig, sim_trans)
-                    else:
-                        sim = fingerprint_similarity(item["fp"], cand["fp"])
+        for other_col in anchor_cols[1:]:
+            match = assigned_pairs.get((b_item["idx"], other_col))
+            if match:
+                c_item, sim = match
+                used_by_col[other_col].add(c_item["idx"])
+                group[other_col] = [c_item["path"]]
+                other_lbl = c_item["clean_title"].title() if (mode in ("titulo", "web") and c_item["clean_title"]) else extract_match_key(c_item["name"]).upper()
+                if other_lbl not in label_parts:
+                    label_parts.append(f"{other_lbl} ({int(sim*100)}%)")
 
-                    if sim > best_sim:
-                        best_sim, best_cand = sim, cand
+        rows.append(("  ↔  ".join(label_parts), group))
 
-                if best_cand:
-                    best_cand["used"] = True
-                    group[other_col] = [best_cand["path"]]
-                    other_lbl = best_cand["clean_title"].title() if (mode in ("titulo", "web") and best_cand["clean_title"]) else extract_match_key(best_cand["name"]).upper()
-                    if other_lbl not in label_parts:
-                        label_parts.append(f"{other_lbl} ({int(best_sim*100)}%)")
+    # Añadir al final los episodios que hayan quedado sin pareja en columnas secundarias
+    for other_col in anchor_cols[1:]:
+        for c_item in col_files[other_col]:
+            if c_item["idx"] not in used_by_col[other_col]:
+                lbl = c_item["clean_title"].title() if (mode in ("titulo", "web") and c_item["clean_title"]) else extract_match_key(c_item["name"]).upper()
+                rows.append((lbl, {other_col: [c_item["path"]]}))
 
-            rows.append(("  ↔  ".join(label_parts), group))
     return rows
-
-
 
 

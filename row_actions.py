@@ -34,23 +34,32 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
     if not os.path.isdir(folder):
         return
 
-    # Mapear qué archivos de esa columna ya están colocados en alguna fila
+    # Mapear en qué fila está cada archivo y si esa fila tiene pareja en otra columna
     placed_map = {}
     for r_i, r_data in enumerate(app.processed_rows):
         c_data = r_data["cols"].get(col_idx)
         if c_data:
-            placed_map[c_data["filepath"]] = r_i
+            active_in_row = sum(1 for v in r_data["cols"].values() if v is not None)
+            placed_map[c_data["filepath"]] = (r_i, active_in_row > 1)
 
     all_files = []
     for fname in sorted(os.listdir(folder)):
         if os.path.splitext(fname)[1].lower() in VIDEO_EXTENSIONS:
             fpath = os.path.join(folder, fname)
-            in_row = placed_map.get(fpath)
-            status = "🟢 (Sin emparejar)" if in_row is None else f"🟡 (En fila #{in_row + 1})"
-            all_files.append({"fname": fname, "fpath": fpath, "in_row": in_row, "display": f"{status}  {fname}"})
+            info = placed_map.get(fpath)
+            if info is None:
+                in_row, is_paired, status = None, False, "🟢 (Sin fila)"
+            else:
+                in_row, is_paired = info
+                status = f"🟡 (Emparejado en fila #{in_row + 1})" if is_paired else f"🟢 (Huérfano en fila #{in_row + 1})"
+            all_files.append({
+                "fname": fname, "fpath": fpath,
+                "in_row": in_row, "is_paired": is_paired,
+                "display": f"{status}  {fname}"
+            })
 
-    # Ordenar poniendo primero los que están sin emparejar
-    all_files.sort(key=lambda x: (x["in_row"] is not None, x["fname"].lower()))
+    # Ordenar poniendo primero los que NO están emparejados con otra columna
+    all_files.sort(key=lambda x: (x["is_paired"], x["fname"].lower()))
 
     dlg = tk.Toplevel(app.root)
     dlg.title(f"Asignar vídeo a: {app.processed_rows[row_idx]['match_key']} (Dir {col_idx + 1})")
@@ -60,11 +69,13 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
 
     top = ttk.Frame(dlg, padding=10)
     top.pack(fill="x")
-    ttk.Label(top, text="🔎 Filtrar por nombre o número:").pack(side="left", padx=(0, 6))
+    ttk.Label(top, text="🔎 Filtrar:").pack(side="left", padx=(0, 6))
     search_var = tk.StringVar()
     entry = ttk.Entry(top, textvariable=search_var)
-    entry.pack(side="left", fill="x", expand=True)
+    entry.pack(side="left", fill="x", expand=True, padx=(0, 8))
     entry.focus_set()
+
+    show_assigned_var = tk.BooleanVar(value=False)
 
     list_frame = ttk.Frame(dlg, padding=(10, 0, 10, 8))
     list_frame.pack(fill="both", expand=True)
@@ -79,14 +90,22 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
 
     def update_list(*args):
         q = search_var.get().strip().lower()
+        include_matched = show_assigned_var.get()
         listbox.delete(0, "end")
         filtered_items.clear()
         for item in all_files:
+            if not include_matched and item["is_paired"]:
+                continue
             if not q or q in item["fname"].lower():
                 filtered_items.append(item)
                 listbox.insert("end", item["display"])
         if filtered_items:
             listbox.selection_set(0)
+
+    ttk.Checkbutton(
+        top, text="👁️ Mostrar emparejados",
+        variable=show_assigned_var, command=update_list
+    ).pack(side="right")
 
     def assign_selected(event=None):
         sel = listbox.curselection()
@@ -149,4 +168,6 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
     btn_bar.pack(fill="x")
     ttk.Button(btn_bar, text="✅ Asignar episodio seleccionado", command=assign_selected).pack(side="right")
     ttk.Button(btn_bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=6)
+
+
 

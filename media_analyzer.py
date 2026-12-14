@@ -204,22 +204,22 @@ def get_sample_points(num_points):
     lbls = ["Inicio" if i == 0 else f"{int(round(p * 100))}%" for i, p in enumerate(pcts)]
     return pcts, lbls
 
-from content_sync import find_active_bounds
+from content_sync import find_active_bounds_from_cap
 
 def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
     thumbnails, q_metrics = [], []
-    start_sec, end_sec, total_dur = find_active_bounds(filepath)
-    active_span = max(10.0, end_sec - start_sec)
-
     cap = open_hw_capture(filepath)
     if not cap.isOpened():
-        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (0.0, 0.0, 0.0)
 
     total_frames = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
     fps = cap.get(cv2.CAP_PROP_FPS) or 25.0
     if total_frames <= 0:
         cap.release()
-        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+        return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (0.0, 0.0, 0.0)
+
+    start_sec, end_sec, total_dur = find_active_bounds_from_cap(cap, fps, total_frames)
+    active_span = max(10.0, end_sec - start_sec)
 
     pcts, lbls = get_sample_points(num_points)
     total_pts = len(pcts)
@@ -246,6 +246,7 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
                 })
     cap.release()
     return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+
 
 
 
