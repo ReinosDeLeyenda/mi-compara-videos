@@ -2,7 +2,15 @@
 import re
 import json
 import subprocess
+
+os.environ["OPENCV_FFMPEG_LOGLEVEL"] = "-8"
+os.environ["OPENCV_LOG_LEVEL"] = "SILENT"
+
 import cv2
+try:
+    cv2.setLogLevel(0)
+except Exception:
+    pass
 import numpy as np
 from PIL import Image
 
@@ -226,12 +234,16 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
     display_indices = {0, total_pts // 3, (2 * total_pts) // 3, total_pts - 1} if total_pts > 4 else {0, 1, 2, 3}
 
     for idx, (pct, lbl) in enumerate(zip(pcts, lbls)):
-        # Calcular segundo dentro del tramo útil (ignorando créditos detectados)
         target_sec = start_sec + (active_span * pct)
         target_frame = max(0, min(total_frames - 1, int(target_sec * fps)))
         cap.set(cv2.CAP_PROP_POS_FRAMES, target_frame)
         ret, frame = cap.read()
-        if ret:
+        # Si el paquete H.264 está dañado en ese punto, intentar recuperar en los siguientes frames
+        if not ret:
+            fallback_f = min(total_frames - 1, target_frame + int(fps * 2))
+            cap.set(cv2.CAP_PROP_POS_FRAMES, fallback_f)
+            ret, frame = cap.read()
+        if ret and frame is not None:
             q_metrics.append(analyze_frame_quality(frame))
             if idx in display_indices and len(thumbnails) < 4:
                 has_credits = (total_dur - end_sec) > 15.0
@@ -246,6 +258,8 @@ def extract_raw_thumbnails(filepath, num_points=4, bitrate_kbps=0):
                 })
     cap.release()
     return thumbnails, summarize_quality(q_metrics, bitrate_kbps=bitrate_kbps), (start_sec, end_sec, total_dur)
+
+
 
 
 

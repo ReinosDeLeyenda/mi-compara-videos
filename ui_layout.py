@@ -41,12 +41,7 @@ def build_main_ui(app):
     match_cb.pack(side="left")
     match_cb.bind("<<ComboboxSelected>>", app._on_match_mode_changed)
 
-    ttk.Label(ctrl, text="Offset Ep:").pack(side="left", padx=(6, 2))
-    app.ep_offset_var = tk.StringVar(value="0")
-    off_sb = ttk.Spinbox(ctrl, from_=-100, to=100, increment=1, textvariable=app.ep_offset_var, width=4)
-    off_sb.pack(side="left")
-    off_sb.bind("<Return>", app._on_match_mode_changed)
-    off_sb.bind("<FocusOut>", app._on_match_mode_changed)
+
 
     ttk.Label(ctrl, text="Puntos:").pack(side="left", padx=(6, 2))
     app.num_points_var = tk.StringVar(value="4")
@@ -97,4 +92,5 @@ def build_main_ui(app):
     h_scroll.pack(side="bottom", fill="x")
     app.canvas.pack(side="left", fill="both", expand=True)
     app.canvas.bind_all("<MouseWheel>", lambda e: app.canvas.yview_scroll(int(-1 * (e.delta / 120)), "units"))
+
 

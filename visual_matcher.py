@@ -111,8 +111,9 @@ def shift_episode_key(key, offset):
             return f"S{s:02d}E{e:02d}"
     return key
 
-def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None, ep_offset=0, max_workers=8):
+def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=None, fp_cache=None, col_offsets=None, max_workers=8):
     fp_cache = fp_cache if fp_cache is not None else {}
+    col_offsets = col_offsets or [0] * len(paths)
 
     if mode == "nombre":
         file_map = {}
@@ -122,7 +123,8 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
             for fname in sorted(os.listdir(folder)):
                 if os.path.splitext(fname)[1].lower() in VIDEO_EXTENSIONS:
                     raw_key = extract_match_key(fname)
-                    key = shift_episode_key(raw_key, ep_offset) if col_idx > 0 else raw_key
+                    off = col_offsets[col_idx] if col_idx < len(col_offsets) else 0
+                    key = shift_episode_key(raw_key, off)
                     file_map.setdefault(key, {}).setdefault(col_idx, []).append(os.path.join(folder, fname))
         return [(k, file_map[k]) for k in sorted(file_map.keys())]
 
@@ -229,5 +231,7 @@ def build_matched_groups(paths, mode="nombre", progress_cb=None, episode_urls=No
                 rows.append((lbl, {other_col: [c_item["path"]]}))
 
     return rows
+
+
 
 

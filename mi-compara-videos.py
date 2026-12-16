@@ -1,4 +1,13 @@
 ﻿import os
+import sys
+
+# Silenciar mensajes internos de C/C++ de FFmpeg (Invalid NAL unit size, etc.)
+try:
+    _devnull = os.open(os.devnull, os.O_WRONLY)
+    os.dup2(_devnull, 2)
+except Exception:
+    pass
+
 import tkinter as tk
 from tkinter import ttk, messagebox
 
@@ -88,7 +97,7 @@ class MediaComparatorApp:
         self.summary_frame.pack_forget()
 
     def add_column(self, initial_path=""):
-        col = DirectoryColumn(self.dirs_container, len(self.columns), self.remove_column, self.save_config, initial_path)
+        col = DirectoryColumn(self.dirs_container, len(self.columns), self.remove_column, self.save_config, initial_path, offset_callback=self._on_match_mode_changed)
         col.frame.pack(side="left", fill="x", expand=True, padx=5)
         self.columns.append(col)
         for i, c in enumerate(self.columns):
@@ -104,6 +113,14 @@ class MediaComparatorApp:
         for i, c in enumerate(self.columns):
             c.update_title(i)
         self.save_config()
+
+    def refresh_specific_rows(self, row_indices):
+        paths = [c.path_var.get().strip() for c in self.columns]
+        for r_idx in row_indices:
+            if 0 <= r_idx < len(self.processed_rows):
+                r_data = self.processed_rows[r_idx]
+                render_episode_card(self, paths, r_data, append_to_list=False, target_card=r_data.get("_card"))
+        self._update_quality_summary()
 
     def redraw_all_rows(self):
         self._render_job_seq = getattr(self, "_render_job_seq", 0) + 1
@@ -150,11 +167,8 @@ class MediaComparatorApp:
         mode = "visual" if "Visual" in raw_m else ("web" if "Web" in raw_m else ("titulo" if "Título" in raw_m else "nombre"))
         self.canvas.update_idletasks()
         self.canvas.itemconfig(self.canvas_window, width=max(self.canvas.winfo_width(), len(paths) * 380))
-        try:
-            ep_off = int(self.ep_offset_var.get())
-        except ValueError:
-            ep_off = 0
-        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls, ep_offset=ep_off, thread_setting=self.threads_var.get())
+        offsets = [c.get_offset() for c in self.columns]
+        run_comparison_job(self, paths, job_id, pts, match_mode=mode, episode_urls=self.episode_urls, col_offsets=offsets, thread_setting=self.threads_var.get())
 
     def _append_row_ui(self, paths, row_data, job_id):
         if job_id == self._current_job_id:
@@ -175,6 +189,9 @@ if __name__ == "__main__":
     root = tk.Tk()
     app = MediaComparatorApp(root)
     root.mainloop()
+
+
+
 
 
 

@@ -5,20 +5,30 @@ from comparison_worker import run_nearby_scan
 from sync_player import open_sync_player
 from row_actions import move_cell_vertical, open_assign_episode_dialog
 
-def render_episode_card(app, paths, row_data, append_to_list=True):
+def render_episode_card(app, paths, row_data, append_to_list=True, target_card=None):
     if append_to_list:
         row_idx = len(app.processed_rows)
         app.processed_rows.append(row_data)
     else:
         row_idx = app.processed_rows.index(row_data)
 
-    # Si está desmarcado "Mostrar emparejados", ocultar filas que ya tienen todas sus columnas completas
     is_fully_matched = all(row_data["cols"].get(i) is not None for i in range(len(paths)))
     if is_fully_matched and not app.show_matched_var.get():
+        if target_card and target_card.winfo_exists():
+            target_card.destroy()
+            row_data["_card"] = None
         return
 
-    card = ttk.LabelFrame(app.scrollable_frame, text=f"🎬 {row_data['match_key']}", padding=10)
-    card.pack(fill="x", expand=True, padx=5, pady=8)
+    if target_card and target_card.winfo_exists():
+        for child in target_card.winfo_children():
+            child.destroy()
+        card = target_card
+        card.config(text=f"🎬 {row_data['match_key']}")
+    else:
+        card = ttk.LabelFrame(app.scrollable_frame, text=f"🎬 {row_data['match_key']}", padding=10)
+        card.pack(fill="x", expand=True, padx=5, pady=8)
+
+    row_data["_card"] = card
 
     ep_bar = ttk.Frame(card)
     ep_bar.pack(fill="x", pady=(0, 6))
@@ -86,5 +96,6 @@ def render_episode_card(app, paths, row_data, append_to_list=True):
 
             ttk.Button(t_box, text="🔍 Escanear cerca", command=lambda r=row_idx, c=col_idx, t=t_idx: run_nearby_scan(app, r, c, t)).pack(fill="x", pady=(2, 0))
             app.ui_thumb_widgets[(row_idx, col_idx, t_idx)] = {"img_lbl": img_lbl, "txt_lbl": txt_lbl}
+
 
 

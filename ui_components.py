@@ -34,10 +34,11 @@ class ResponsiveImageLabel(ttk.Label):
         self.app_ref.image_references.append(tk_img)
 
 class DirectoryColumn:
-    """Columna dinámica para seleccionar cada directorio a comparar."""
-    def __init__(self, parent_frame, index, remove_callback, change_callback, initial_path=""):
+    """Columna dinámica para seleccionar cada directorio y su desfase de episodio individual."""
+    def __init__(self, parent_frame, index, remove_callback, change_callback, initial_path="", offset_callback=None):
         self.frame = ttk.LabelFrame(parent_frame, text=f"Directorio {index + 1}", padding=8)
         self.path_var = tk.StringVar(value=initial_path)
+        self.offset_var = tk.StringVar(value="0")
         self.remove_callback = remove_callback
         self.change_callback = change_callback
 
@@ -46,11 +47,25 @@ class DirectoryColumn:
         top_bar = ttk.Frame(self.frame)
         top_bar.pack(fill=tk.X)
 
-        self.entry = ttk.Entry(top_bar, textvariable=self.path_var, width=32)
+        self.entry = ttk.Entry(top_bar, textvariable=self.path_var, width=26)
         self.entry.pack(side=tk.LEFT, fill=tk.X, expand=True, padx=(0, 4))
 
         ttk.Button(top_bar, text="📂", width=3, command=self.browse).pack(side=tk.LEFT, padx=2)
+
+        ttk.Label(top_bar, text="Off:", font=("Segoe UI", 8)).pack(side=tk.LEFT, padx=(4, 1))
+        off_sb = ttk.Spinbox(top_bar, from_=-100, to=100, increment=1, textvariable=self.offset_var, width=4)
+        off_sb.pack(side=tk.LEFT, padx=(0, 3))
+        if offset_callback:
+            off_sb.bind("<Return>", offset_callback)
+            off_sb.bind("<FocusOut>", offset_callback)
+
         ttk.Button(top_bar, text="➖", width=3, command=lambda: self.remove_callback(self)).pack(side=tk.LEFT)
+
+    def get_offset(self):
+        try:
+            return int(self.offset_var.get())
+        except ValueError:
+            return 0
 
     def browse(self):
         initial = self.path_var.get() if os.path.isdir(self.path_var.get()) else None

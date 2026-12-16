@@ -8,7 +8,7 @@ from media_analyzer import (
 from visual_matcher import build_matched_groups
 from disk_profiler import resolve_worker_threads
 
-def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", episode_urls=None, ep_offset=0, thread_setting="Auto"):
+def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", episode_urls=None, col_offsets=None, thread_setting="Auto"):
     def worker():
         def prog_cb(pct, msg):
             if job_id == app._current_job_id:
@@ -18,7 +18,7 @@ def run_comparison_job(app, paths, job_id, num_points=4, match_mode="nombre", ep
         prog_cb(1.0, f'Iniciando ({disk_desc})...')
         matched_rows = build_matched_groups(
             paths, mode=match_mode, progress_cb=prog_cb,
-            episode_urls=episode_urls, fp_cache=app.fp_cache, ep_offset=ep_offset, max_workers=workers
+            episode_urls=episode_urls, fp_cache=app.fp_cache, col_offsets=col_offsets, max_workers=workers
         )
         if not matched_rows:
             app.root.after(0, lambda: app._on_finished(0, job_id))
@@ -172,5 +172,6 @@ def run_nearby_scan(app, row_idx, ref_col_idx, thumb_idx):
         ))
 
     threading.Thread(target=worker, daemon=True).start()
+
 
 

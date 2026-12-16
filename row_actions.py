@@ -15,7 +15,7 @@ def move_cell_vertical(app, row_idx, col_idx, direction):
     app.processed_rows[target_row]["cols"][col_idx] = c1
 
     _recalculate_row_winners(app, (row_idx, target_row))
-    app.redraw_all_rows()
+    app.refresh_specific_rows([row_idx, target_row])
 
 def _recalculate_row_winners(app, row_indices):
     for r_i in row_indices:
@@ -151,13 +151,21 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
         affected = [row_idx] + ([old_row] if old_row is not None else [])
         _recalculate_row_winners(app, affected)
 
-        # Eliminar automáticamente la fila antigua si quedó completamente vacía
+        dlg.destroy()
+        rows_to_refresh = [row_idx]
         if old_row is not None and old_row != row_idx:
             if all(v is None for v in app.processed_rows[old_row]["cols"].values()):
+                old_card = app.processed_rows[old_row].get("_card")
+                if old_card and old_card.winfo_exists():
+                    old_card.destroy()
                 app.processed_rows.pop(old_row)
+                # Si la fila eliminada estaba antes que row_idx, ajustar índice
+                if old_row < row_idx:
+                    rows_to_refresh = [row_idx - 1]
+            else:
+                rows_to_refresh.append(old_row)
 
-        dlg.destroy()
-        app.redraw_all_rows()
+        app.refresh_specific_rows(rows_to_refresh)
 
     search_var.trace_add("write", update_list)
     listbox.bind("<Double-Button-1>", assign_selected)
@@ -168,6 +176,7 @@ def open_assign_episode_dialog(app, row_idx, col_idx):
     btn_bar.pack(fill="x")
     ttk.Button(btn_bar, text="✅ Asignar episodio seleccionado", command=assign_selected).pack(side="right")
     ttk.Button(btn_bar, text="Cancelar", command=dlg.destroy).pack(side="right", padx=6)
+
 
 
 
